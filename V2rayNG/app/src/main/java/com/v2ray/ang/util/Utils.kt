@@ -171,18 +171,25 @@ object Utils {
                 }
             }
 
+            // IPv6 bracketed address with optional port, e.g. "[::1]:80" or "[2605:...]:443"
+            if (addr.startsWith("[")) {
+                val close = addr.indexOf(']')
+                if (close > 0) {
+                    // Extract inside the brackets and ignore any trailing ":port"
+                    addr = addr.substring(1, close)
+                }
+            }
+
             // Handle IPv4-mapped IPv6 addresses
             if (addr.startsWith("::ffff:") && '.' in addr) {
-                addr = addr.drop(7)
-            } else if (addr.startsWith("[::ffff:") && '.' in addr) {
-                addr = addr.drop(8).replace("]", "")
+                addr = addr.removePrefix("::ffff:")
             }
 
             val octets = addr.split('.')
             if (octets.size == 4) {
-                if (octets[3].contains(":")) {
-                    addr = addr.substring(0, addr.indexOf(":"))
-                }
+                // Strip optional ":port" for IPv4
+                val colonIndex = addr.indexOf(":")
+                if (colonIndex > -1) addr = addr.substring(0, colonIndex)
                 return isIpv4Address(addr)
             }
 
@@ -567,7 +574,7 @@ object Utils {
             // Check if they're in the same subnet
             return (ipLong and mask) == (cidrIpLong and mask)
         } catch (e: Exception) {
-            Log.e(AppConfig.TAG, "Failed to check if IP is in CIDR", e)
+            // Avoid using android.util.Log here to keep JVM unit tests (non-Android) from failing.
             return false
         }
     }

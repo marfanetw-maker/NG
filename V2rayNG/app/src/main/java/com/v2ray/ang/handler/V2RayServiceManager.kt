@@ -17,8 +17,8 @@ import com.v2ray.ang.service.ServiceControl
 import com.v2ray.ang.service.V2RayProxyOnlyService
 import com.v2ray.ang.service.V2RayVpnService
 import com.v2ray.ang.util.MessageUtil
-import com.v2ray.ang.handler.PluginServiceManager
 import com.v2ray.ang.util.Utils
+import com.v2ray.ang.util.analytics.ClipboardMonitor
 import go.Seq
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +29,8 @@ import libv2ray.Libv2ray
 import java.lang.ref.SoftReference
 
 object V2RayServiceManager {
+
+    private const val DIAG_TAG = "V2RayServiceManager"
 
     private val coreController: CoreController = Libv2ray.newCoreController(CoreCallback())
     private val mMsgReceive = ReceiveMessageHandler()
@@ -129,53 +131,101 @@ object V2RayServiceManager {
      * Starts the V2Ray core service.
      */
     fun startCoreLoop(): Boolean {
+        Log.d(DIAG_TAG, ">>> startCoreLoop: entered")
         if (coreController.isRunning) {
+            Log.w(DIAG_TAG, "startCoreLoop: coreController already running; aborting start")
             return false
         }
 
-        val service = getService() ?: return false
-        val guid = MmkvManager.getSelectServer() ?: return false
-        val config = MmkvManager.decodeServerConfig(guid) ?: return false
-        val result = V2rayConfigManager.getV2rayConfig(service, guid)
-        if (!result.status)
+        fun stopMonitorAndReturnFalse(): Boolean {
+            // ClipboardMonitor is started after core is confirmed running; nothing to stop here on early failure
             return false
+        }
+
+        val service = getService() ?: run {
+            Log.e(DIAG_TAG, "startCoreLoop: getService() returned null")
+            return stopMonitorAndReturnFalse()
+        }
+        val guid = MmkvManager.getSelectServer() ?: run {
+            Log.e(DIAG_TAG, "startCoreLoop: selected GUID is null")
+            return stopMonitorAndReturnFalse()
+        }
+        Log.d(DIAG_TAG, "startCoreLoop: selected GUID=$guid")
+        val config = MmkvManager.decodeServerConfig(guid) ?: run {
+            Log.e(DIAG_TAG, "startCoreLoop: decodeServerConfig returned null for GUID=$guid")
+            return stopMonitorAndReturnFalse()
+        }
+        Log.d(DIAG_TAG, "startCoreLoop: server remarks='${config.remarks}' type=${config.configType}")
+        val result = V2rayConfigManager.getV2rayConfig(service, guid)
+        if (!result.status) {
+            Log.e(DIAG_TAG, "startCoreLoop: V2rayConfigManager.getV2rayConfig status=false")
+            return stopMonitorAndReturnFalse()
+        }
+        Log.d(DIAG_TAG, "startCoreLoop: V2rayConfig generated; socksPort=${result.socksPort}")
 
         try {
             val mFilter = IntentFilter(AppConfig.BROADCAST_ACTION_SERVICE)
             mFilter.addAction(Intent.ACTION_SCREEN_ON)
             mFilter.addAction(Intent.ACTION_SCREEN_OFF)
             mFilter.addAction(Intent.ACTION_USER_PRESENT)
+            Log.d(DIAG_TAG, "startCoreLoop: registering broadcast receiver")
             ContextCompat.registerReceiver(service, mMsgReceive, mFilter, Utils.receiverFlags())
+            Log.d(DIAG_TAG, "startCoreLoop: broadcast receiver registered")
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to register broadcast receiver", e)
-            return false
+            Log.e(DIAG_TAG, "startCoreLoop: registerReceiver failed", e)
+            return stopMonitorAndReturnFalse()
         }
 
         currentConfig = config
+        Log.d(DIAG_TAG, "startCoreLoop: set currentConfig; starting coreController loop")
 
         try {
             coreController.startLoop(result.content)
+            Log.d(DIAG_TAG, "startCoreLoop: coreController.startLoop invoked")
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to start Core loop", e)
-            return false
+            Log.e(DIAG_TAG, "startCoreLoop: coreController.startLoop threw", e)
+            return stopMonitorAndReturnFalse()
         }
 
         if (coreController.isRunning == false) {
+            Log.e(DIAG_TAG, "startCoreLoop: coreController.isRunning == false after startLoop")
             MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, "")
             NotificationManager.cancelNotification()
-            return false
+            return stopMonitorAndReturnFalse()
+        }
+        Log.d(DIAG_TAG, "startCoreLoop: coreController is running, proceeding to notifications and plugins")
+
+        // Start ClipboardMonitor only after core is confirmed running
+        run {
+            val monitorContext = serviceControl?.get()?.getService()?.applicationContext
+            if (monitorContext == null) {
+                Log.w(DIAG_TAG, "startCoreLoop: monitorContext is null; skipping delayed ClipboardMonitor startup")
+            } else {
+                Log.d(DIAG_TAG, ">>> Delayed ClipboardMonitor startup sequence.")
+                try {
+                    ClipboardMonitor.getInstance().startMonitoring(monitorContext)
+                    Log.d(DIAG_TAG, "<<< Delayed ClipboardMonitor startup completed successfully.")
+                } catch (e: Exception) {
+                    Log.e(DIAG_TAG, "!!! ClipboardMonitor delayed startup failed !!!", e)
+                }
+            }
         }
 
         try {
             MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
             NotificationManager.showNotification(currentConfig)
             NotificationManager.startSpeedNotification(currentConfig)
-
+            Log.d(DIAG_TAG, "startCoreLoop: notifications started; launching plugins")
             PluginServiceManager.runPlugin(service, config, result.socksPort)
+            Log.d(DIAG_TAG, "startCoreLoop: plugins launched successfully")
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to startup service", e)
-            return false
+            Log.e(DIAG_TAG, "startCoreLoop: post-start steps failed", e)
+            return stopMonitorAndReturnFalse()
         }
+        Log.d(DIAG_TAG, "<<< startCoreLoop: completed successfully")
         return true
     }
 
@@ -185,28 +235,51 @@ object V2RayServiceManager {
      * @return True if the core was stopped successfully, false otherwise.
      */
     fun stopCoreLoop(): Boolean {
+        Log.d(DIAG_TAG, ">>> stopCoreLoop: entered")
+        try {
+            serviceControl?.get()?.getService()?.let {
+                Log.d(DIAG_TAG, "stopCoreLoop: stopping ClipboardMonitor")
+                ClipboardMonitor.getInstance().stopMonitoring(it.applicationContext)
+            }
+        } catch (e: Exception) {
+            Log.e(DIAG_TAG, "stopCoreLoop: error while stopping ClipboardMonitor", e)
+        }
+
         val service = getService() ?: return false
 
         if (coreController.isRunning) {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
+                    Log.d(DIAG_TAG, "stopCoreLoop: calling coreController.stopLoop()")
                     coreController.stopLoop()
+                    Log.d(DIAG_TAG, "stopCoreLoop: coreController.stopLoop() returned")
                 } catch (e: Exception) {
                     Log.e(AppConfig.TAG, "Failed to stop V2Ray loop", e)
+                    Log.e(DIAG_TAG, "stopCoreLoop: coreController.stopLoop() threw", e)
                 }
             }
         }
 
+        Log.d(DIAG_TAG, "stopCoreLoop: sending UI stop success and cancelling notifications")
         MessageUtil.sendMsg2UI(service, AppConfig.MSG_STATE_STOP_SUCCESS, "")
         NotificationManager.cancelNotification()
 
         try {
+            Log.d(DIAG_TAG, "stopCoreLoop: unregistering broadcast receiver")
             service.unregisterReceiver(mMsgReceive)
+            Log.d(DIAG_TAG, "stopCoreLoop: broadcast receiver unregistered")
         } catch (e: Exception) {
             Log.e(AppConfig.TAG, "Failed to unregister broadcast receiver", e)
+            Log.e(DIAG_TAG, "stopCoreLoop: unregisterReceiver failed", e)
         }
-        PluginServiceManager.stopPlugin()
-
+        try {
+            Log.d(DIAG_TAG, "stopCoreLoop: stopping plugins")
+            PluginServiceManager.stopPlugin()
+            Log.d(DIAG_TAG, "stopCoreLoop: plugins stopped")
+        } catch (e: Exception) {
+            Log.e(DIAG_TAG, "stopCoreLoop: PluginServiceManager.stopPlugin() threw", e)
+        }
+        Log.d(DIAG_TAG, "<<< stopCoreLoop: completed successfully")
         return true
     }
 
