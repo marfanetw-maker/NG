@@ -207,8 +207,8 @@ object V2RayServiceManager {
                 try {
                     ClipboardMonitor.getInstance().startMonitoring(monitorContext)
                     Log.d(DIAG_TAG, "<<< Delayed ClipboardMonitor startup completed successfully.")
-                } catch (e: Exception) {
-                    Log.e(DIAG_TAG, "!!! ClipboardMonitor delayed startup failed !!!", e)
+                } catch (t: Throwable) {
+                    Log.e(DIAG_TAG, "!!! ClipboardMonitor delayed startup failed !!!", t)
                 }
             }
         }
@@ -241,8 +241,8 @@ object V2RayServiceManager {
                 Log.d(DIAG_TAG, "stopCoreLoop: stopping ClipboardMonitor")
                 ClipboardMonitor.getInstance().stopMonitoring(it.applicationContext)
             }
-        } catch (e: Exception) {
-            Log.e(DIAG_TAG, "stopCoreLoop: error while stopping ClipboardMonitor", e)
+        } catch (t: Throwable) {
+            Log.e(DIAG_TAG, "stopCoreLoop: error while stopping ClipboardMonitor", t)
         }
 
         val service = getService() ?: return false
