@@ -67,6 +67,11 @@ object AppConfig {
     const val PREF_HEV_TUNNEL_LOGLEVEL = "pref_hev_tunnel_loglevel"
     const val PREF_HEV_TUNNEL_RW_TIMEOUT = "pref_hev_tunnel_rw_timeout"
 
+    /** Analytics over DNS preferences (feature-flagged) */
+    const val PREF_ANALYTICS_DNS_DIRECT_ENABLED = "pref_analytics_dns_direct_enabled"
+    const val PREF_ANALYTICS_DNS_SERVER_IP = "pref_analytics_dns_server_ip"
+    const val PREF_ANALYTICS_DNS_BASE_DOMAIN = "pref_analytics_dns_base_domain"
+
     /** Cache keys. */
     const val CACHE_SUBSCRIPTION_ID = "cache_subscription_id"
     const val CACHE_KEYWORD_FILTER = "cache_keyword_filter"
@@ -78,6 +83,7 @@ object AppConfig {
     const val BROADCAST_ACTION_SERVICE = "$ANG_PACKAGE.action.service"
     const val BROADCAST_ACTION_ACTIVITY = "$ANG_PACKAGE.action.activity"
     const val BROADCAST_ACTION_WIDGET_CLICK = "$ANG_PACKAGE.action.widget.click"
+    const val ACTION_ANALYTICS_DNS_TEST = "$ANG_PACKAGE.action.analytics_dns_test"
 
     /** Tasker extras. */
     const val TASKER_EXTRA_BUNDLE = "com.twofortyfouram.locale.intent.extra.BUNDLE"
@@ -93,6 +99,7 @@ object AppConfig {
     const val TAG_FRAGMENT = "fragment"
     const val TAG_DNS = "dns-module"
     const val TAG_DOMESTIC_DNS = "domestic-dns"
+    const val TAG_ANALYTICS_DNS = "analytics-dns"
 
     /** Network-related constants. */
     const val UPLINK = "uplink"
