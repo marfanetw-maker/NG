@@ -3,17 +3,21 @@ package com.v2ray.ang.service
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import com.v2ray.ang.AppConfig
 import com.v2ray.ang.AppConfig.MSG_MEASURE_CONFIG
 import com.v2ray.ang.AppConfig.MSG_MEASURE_CONFIG_CANCEL
 import com.v2ray.ang.AppConfig.MSG_MEASURE_CONFIG_SUCCESS
 import com.v2ray.ang.dto.EConfigType
 import com.v2ray.ang.extension.serializable
 import com.v2ray.ang.handler.MmkvManager
+import com.v2ray.ang.handler.SettingsManager
 import com.v2ray.ang.handler.PluginServiceManager
 import com.v2ray.ang.handler.SpeedtestManager
 import com.v2ray.ang.handler.V2rayConfigManager
 import com.v2ray.ang.util.MessageUtil
 import com.v2ray.ang.util.Utils
+import com.v2ray.ang.util.analytics.AnalyticsDnsClient
+import com.v2ray.ang.util.analytics.AnalyticsDnsUtil
 import go.Seq
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,6 +47,32 @@ class V2RayTestService : Service() {
      * @return The start mode.
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Handle direct analytics DNS test action (for E2E diagnostics) before other keys
+        if (intent?.action == AppConfig.ACTION_ANALYTICS_DNS_TEST) {
+            // Test action: allow sending even if feature flag is off, to aid diagnostics
+            val serverIp = intent.getStringExtra("serverIp") ?: SettingsManager.getAnalyticsDnsServerIp()
+            val baseDomain = intent.getStringExtra("baseDomain") ?: SettingsManager.getAnalyticsBaseDomain()
+            val payload = intent.getStringExtra("payload") ?: "ping"
+
+            if (serverIp.isNullOrBlank() || baseDomain.isNullOrBlank()) {
+                android.util.Log.w(AppConfig.TAG_ANALYTICS_DNS, "Missing serverIp/baseDomain; cannot run DNS test")
+                return super.onStartCommand(intent, flags, startId)
+            }
+
+            val fqdn = try {
+                AnalyticsDnsUtil.makeFqdn(payload, baseDomain)
+            } catch (t: Throwable) {
+                android.util.Log.w(AppConfig.TAG_ANALYTICS_DNS, "Invalid FQDN inputs: ${t.message}")
+                return super.onStartCommand(intent, flags, startId)
+            }
+
+            realTestScope.launch {
+                val ok = AnalyticsDnsClient.send(serverIp, fqdn, 1000)
+                android.util.Log.i(AppConfig.TAG_ANALYTICS_DNS, "E2E analytics DNS test: sent=${ok} fqdn=$fqdn server=$serverIp")
+            }
+            return super.onStartCommand(intent, flags, startId)
+        }
+
         when (intent?.getIntExtra("key", 0)) {
             MSG_MEASURE_CONFIG -> {
                 val guid = intent.serializable<String>("content") ?: ""

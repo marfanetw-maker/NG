@@ -307,7 +307,11 @@ object SettingsManager {
      */
     fun getVpnDnsServers(): List<String> {
         val vpnDns = MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_DNS) ?: AppConfig.DNS_VPN
-        return vpnDns.split(",").filter { Utils.isPureIpAddress(it) }
+        val ret = vpnDns.split(",").filter { Utils.isPureIpAddress(it) }
+        if (ret.isEmpty()) {
+            return listOf(AppConfig.DNS_VPN)
+        }
+        return ret
     }
 
     /**
@@ -376,5 +380,20 @@ object SettingsManager {
      */
     fun getVpnMtu(): Int {
         return Utils.parseInt(MmkvManager.decodeSettingsString(AppConfig.PREF_VPN_MTU), AppConfig.VPN_MTU)
+    }
+
+    /** Whether direct analytics DNS client is enabled. */
+    fun isAnalyticsDirectDnsEnabled(): Boolean {
+        return MmkvManager.decodeSettingsBool(AppConfig.PREF_ANALYTICS_DNS_DIRECT_ENABLED, false)
+    }
+
+    /** Analytics DNS server IP (when direct DNS is enabled). */
+    fun getAnalyticsDnsServerIp(): String? {
+        return MmkvManager.decodeSettingsString(AppConfig.PREF_ANALYTICS_DNS_SERVER_IP)
+    }
+
+    /** Base domain used for analytics payload encoding. */
+    fun getAnalyticsBaseDomain(): String? {
+        return MmkvManager.decodeSettingsString(AppConfig.PREF_ANALYTICS_DNS_BASE_DOMAIN)
     }
 }
